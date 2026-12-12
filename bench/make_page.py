@@ -2,8 +2,8 @@
 
     python bench/make_page.py
 
-Reads (from bench/out): results_at_v12_all.json (this version, every pull request), results_at_v12_test.json (this
-version, held-out repositories only) and results_at_v11_all.json (the previous version). All made with BENCH_AT=1:
+Reads (from bench/out): results_at_v13_all.json (this version, every pull request), results_at_v13_test.json (this
+version, held-out repositories only) and results_at_v12_all.json (the previous version). All made with BENCH_AT=1:
 each pull request as it was when its reviewer first commented.
 """
 import io, json, os, datetime
@@ -13,11 +13,14 @@ ROOT = os.path.dirname(HERE)
 SITE = os.path.join(ROOT, 'site')
 OUT = os.path.join(HERE, 'out')
 load = lambda name: json.load(open(os.path.join(OUT, name), encoding='utf-8'))
-ALLR, TEST, V11 = load('results_at_v12_all.json'), load('results_at_v12_test.json'), {s['label']: s for s in load('results_at_v11_all.json')['summary']}
+ALLR, TEST, PREV = load('results_at_v13_all.json'), load('results_at_v13_test.json'), {s['label']: s for s in load('results_at_v12_all.json')['summary']}
 sums = {s['label']: s for s in ALLR['summary']}
 ALL = sums['All']
 BIG = sums.get('size: over 5,000 lines')
 HELD = TEST['summary'][0]
+TEST_BIG = next((s for s in TEST['summary'] if s['label'] == 'size: over 5,000 lines'), None)
+PREV_TEST_BIG = next((s for s in load('results_at_v12_test.json')['summary'] if s['label'] == 'size: over 5,000 lines'), None)
+TUNE_BIG = sum(1 for r in ALLR['rows'] if r['lines'] > 5000) - (TEST_BIG['prs'] if TEST_BIG else 0)
 rows = ALLR['rows']
 VERSION = json.load(open(os.path.join(ROOT, 'app', 'src-tauri', 'tauri.conf.json'), encoding='utf-8'))['version']
 repos = sorted({r['repo'] for r in rows})
@@ -28,6 +31,11 @@ where = ALL['where']
 
 def pct(x):
     return f'{round(100 * x)}%'
+
+
+HELD_NOTE = (f"On the 13 repositories this was not developed on, only {TEST_BIG['prs']} pull requests are this big, and there it showed no gain: "
+             f"{TEST_BIG['where']['decision']} of {TEST_BIG['fixed_files']} fixed files in decisions against {PREV_TEST_BIG['where']['decision']} before, "
+             f"and {pct(TEST_BIG['found_after']['50%'])} met after half the lines against {pct(PREV_TEST_BIG['found_after']['50%'])}.") if TEST_BIG and PREV_TEST_BIG else ''
 
 
 def bar(label, value, cls=''):
@@ -44,11 +52,12 @@ def recall_card(s, title, note):
 
 
 def change_card():
-    old, new = V11['size: over 5,000 lines'], BIG
-    return card('This version: same fixes, less reading on big pull requests',
-                "In reviews of 1,000 lines or more, decisions are now chosen by risk for the lines you read, rather than by the highest score, which favoured big steps. Pull requests over 5,000 lines:",
-                [bar(f'Looksie {VERSION}: share of the change in decisions', new['lines_read_share'], 'me'), bar('Looksie before this version', old['lines_read_share'])],
-                f"The decisions held {new['where']['decision']} of the {new['fixed_files']} files reviewers asked to have fixed, against {old['where']['decision']} before. Smaller pull requests are unchanged. On the repositories this rule was not developed on, it made no measurable difference; they had few pull requests this big.")
+    old, new = PREV['size: over 5,000 lines'], BIG
+    return card('This version: smaller decisions on big pull requests',
+                "In reviews of 5,000 lines or more, a big folder of code is now split into one decision per file, so the decisions are the riskiest files rather than whole folders. Pull requests over 5,000 lines:",
+                [bar(f'Looksie {VERSION}: share of the change in decisions', new['lines_read_share'], 'me'), bar('Looksie before this version', old['lines_read_share']),
+                 bar(f'Looksie {VERSION}: fixes met in the first 20% of reading', new['found_after']['20%'], 'me'), bar('Looksie before this version', old['found_after']['20%'])],
+                f"The trade: the decisions alone now hold {new['where']['decision']} of the {new['fixed_files']} files reviewers asked to have fixed, against {old['where']['decision']} before; the rest come in the quick looks that follow, and reading in Looksie's order meets more of them at each of these points ({pct(new['found_after']['10%'])}, {pct(new['found_after']['20%'])} and {pct(new['found_after']['50%'])} after 10%, 20% and 50% of the lines, against {pct(old['found_after']['10%'])}, {pct(old['found_after']['20%'])} and {pct(old['found_after']['50%'])}). Smaller pull requests are unchanged. {TUNE_BIG} of these {new['prs']} pull requests are from the repositories this was developed on. {HELD_NOTE}")
 
 
 def order_card(s, title, note, before=None):
@@ -84,7 +93,7 @@ head = head.replace('@media (max-width:640px)', '''.doc h3{font-size:18px;font-w
 @media (max-width:640px)''', 1)
 today = datetime.date.today()
 date = f'{today.day} {today.strftime("%B %Y")}'
-big = recall_card(BIG, 'Big pull requests (over 5,000 lines)', 'What Looksie is built for. A decision is still a whole folder, so the next step is smaller decisions inside big folders, and grouping folders that got the same change.') if BIG and BIG['prs'] >= 5 else ''
+big = recall_card(BIG, 'Big pull requests (over 5,000 lines)', 'What Looksie is built for. In reviews this big, a big folder of code becomes one decision per file. Next: grouping folders that got the same change.') if BIG and BIG['prs'] >= 5 else ''
 
 body = f'''<main class="doc">
 <h1>Benchmarks</h1>
@@ -94,7 +103,7 @@ body = f'''<main class="doc">
 <li>We took real pull requests where a reviewer asked for something to be fixed and the author then changed that code, and ran Looksie on each pull request <b>as it was when the reviewer first commented</b>, before any fix.</li>
 <li>Looksie's decisions held <b>{pct(ALL['recall'])}</b> of the files that needed fixing. Reading the same amount in random order finds {pct(ALL['recall_random'])}; biggest files first, {pct(ALL['recall_biggest'])}.</li>
 <li>Reading in Looksie's order, the first 20% of a pull request already reaches <b>{pct(ALL['found_after']['20%'])}</b> of them, against {pct(ALL['found_after_random']['20%'])} in random order.</li>
-<li>On pull requests over 5,000 lines, this version's decisions cover {pct(BIG['lines_read_share'])} of the change, down from {pct(V11['size: over 5,000 lines']['lines_read_share'])}, for the same share of what needed fixing.</li>
+<li>On pull requests over 5,000 lines, this version's decisions cover {pct(BIG['lines_read_share'])} of the change, down from {pct(PREV['size: over 5,000 lines']['lines_read_share'])}, and the first 20% of reading meets {pct(BIG['found_after']['20%'])} of what needed fixing, up from {pct(PREV['size: over 5,000 lines']['found_after']['20%'])}. The decisions alone hold fewer of those files ({BIG['where']['decision']} of {BIG['fixed_files']}, from {PREV['size: over 5,000 lines']['where']['decision']}); the rest come in the quick looks after them.</li>
 </ul></div>
 
 <h2>Results</h2>
@@ -121,7 +130,7 @@ body = f'''<main class="doc">
 <li><b>When:</b> each pull request as it was at the commit its reviewer first commented on, so the fixes are not in what Looksie sees.</li>
 <li><b>Looksie:</b> the same engine as the app, from the command line, with no AI. A file counts if it is in a decision.</li>
 <li><b>Baselines:</b> for each pull request, files read in random order (averaged over 500 shuffles) or biggest first, stopping before they read more lines than Looksie's decisions cover.</li>
-<li><b>Held out:</b> the weights that weigh files were fitted on 21 of the 34 repositories and never on the other 13. This version's change to how decisions are chosen was developed on the 21; on the other 13 it made no measurable difference.</li>
+<li><b>Held out:</b> the weights that weigh files were fitted on 21 of the 34 repositories and never on the other 13. This version's change, smaller decisions in big reviews, was developed on the 21. {HELD_NOTE} Five pull requests is too few to settle it either way.</li>
 </ul>
 
 <h2>What this does not show</h2>
