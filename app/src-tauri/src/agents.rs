@@ -63,7 +63,7 @@ impl Agent {
 
 // ---- The skill. One text for both agents; only the name, the agent's own name and Claude's tool names differ.
 
-const SKILL_DESCRIPTION: &str = "Review GitHub pull requests with Looksie, here in chat: see what is waiting for review, walk through a pull request's few decisions one at a time, record the reviewer's answers and line comments, and post their review to GitHub after a preview. Use when the user asks to review a pull request (owner/repo#123 or a link), asks what needs their review, says \"review the one I have open\", or mentions Looksie. Not for automated bug-finding.";
+const SKILL_DESCRIPTION: &str = "Review GitHub pull requests with Looksie. Use this whenever the user wants pull requests (PRs) on GitHub reviewed, in any words: \"review my PRs\", \"can you review my pull requests on GitHub\", \"what needs my review?\", \"check owner/repo#123\", a pull request link, or \"review the one I have open\". Use it instead of gh or a general code review for GitHub pull requests: Looksie splits each one into the few decisions a person has to make, goes through them with the user here in chat, and posts their review after a preview. Also use it whenever the user mentions Looksie.";
 
 const SKILL_BODY: &str = r#"# Review pull requests with Looksie
 
@@ -73,7 +73,7 @@ You are the reviewer's guide. **They decide; you never answer a decision for the
 
 ## The review
 
-1. **Start.** Call `review` with the pull request they named, or with none: then it uses the one open in the Looksie app (say which one it is). If there is none, call `review_queue`, show the list briefly, and ask which one.{CHOOSE} Pass the same `pull_requests` to every later call.
+1. **Start.** If they named a pull request (owner/repo#123 or a link), call `review` with it. If they mean the one open in the Looksie app, call `review` with none and say which one it is. Otherwise ("review my PRs", "what needs me?"), call `review_queue` and show it briefly in two groups, waiting for their review and opened by them, then ask which one to start.{CHOOSE} If it is empty, say so. Pass the same `pull_requests` to every later call.
 2. **Briefing.** From that `review` result, say in a few lines: what the change is, any claim that is contradicted or has no evidence, anything that needs a person, and how many decisions there are.
 3. **Each decision, one at a time.** Call `decision` with its number. Show the title, the "why" in one or two lines, the question, and only the few changed lines that matter (with their line numbers). Then ask for their answer.{ASK}
    - If they ask something, answer it from the changes (`decision` with `more`, or `step_changes` with a file's path for code outside this decision), then ask again.
@@ -87,7 +87,8 @@ Keep each message short: one decision per message, no long diffs, no repeated te
 ## Other jobs
 
 - **"What needs my review?"**: `review_queue`, newest first, and offer to start one.
-- **Your own pull request (you are the agent that wrote it):** call `review` and `decision` to check your own work, tell the user what Looksie flags, and fix what they ask. Never post a review on it.
+- **A pull request the user opened:** go through it the same way as a check before others review it, but never post a review on it (GitHub does not let people approve their own). Offer to fix what they mark as needing changes.
+- **Your own work (you are the agent that wrote the pull request):** call `review` and `decision` to check it, tell the user what Looksie flags, and fix what they ask. Never post a review on it.
 - **Fill in the Looksie app's AI help** (only if asked): call `ai_prompt`, write the JSON it asks for (evidence must be lines copied exactly from the changes), then `save_ai_layer` with `from` set to "{AGENT}".
 
 ## If something goes wrong
